@@ -299,7 +299,7 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use crate::parser::{PdfData, build_filename, clean_name, parse_pdf_data};
-    use chrono::NaiveDate;
+    use jiff::civil::Date;
 
     #[test]
     fn test_clean_name_removes_special_chars() {
@@ -427,7 +427,7 @@ mod tests {
     #[test]
     fn test_build_filename_has_no_double_underscores() {
         let pdf_data = PdfData {
-            date: NaiveDate::from_ymd_opt(2025, 7, 2).unwrap(),
+            date: Date::new(2025, 7, 2).unwrap(),
             doc_type: "Kauf_Sparplan".to_string(),
             isin: Some("IE00BK1PV551".to_string()),
             asset: "MSCI World USD (Dist)".to_string(),
@@ -479,7 +479,7 @@ mod tests {
     #[test]
     fn test_build_filename_validates_isin() {
         let pdf_data = PdfData {
-            date: NaiveDate::from_ymd_opt(2024, 1, 1).unwrap(),
+            date: Date::new(2024, 1, 1).unwrap(),
             doc_type: "Kauf".to_string(),
             isin: Some("INVALID_ISIN_123456789".to_string()), // Invalid ISIN
             asset: "Test Asset".to_string(),
@@ -492,7 +492,7 @@ mod tests {
     #[test]
     fn test_build_filename_validates_file_extension() {
         let pdf_data = PdfData {
-            date: NaiveDate::from_ymd_opt(2024, 1, 1).unwrap(),
+            date: Date::new(2024, 1, 1).unwrap(),
             doc_type: "Kauf".to_string(),
             isin: None,
             asset: "Test Asset".to_string(),
@@ -577,20 +577,14 @@ mod tests {
         let result = parse_pdf_data(input).unwrap();
         assert_eq!(result.doc_type, "Steuerreport");
         assert_eq!(result.asset, "2024");
-        assert_eq!(
-            result.date,
-            chrono::NaiveDate::from_ymd_opt(2025, 2, 26).unwrap()
-        );
+        assert_eq!(result.date, Date::new(2025, 2, 26).unwrap());
     }
 
     #[test]
     fn test_date_fallback_without_keyword() {
         let input = "Steuerreport 2024\n31.12.2024\n";
         let result = parse_pdf_data(input).unwrap();
-        assert_eq!(
-            result.date,
-            chrono::NaiveDate::from_ymd_opt(2024, 12, 31).unwrap()
-        );
+        assert_eq!(result.date, Date::new(2024, 12, 31).unwrap());
         assert_eq!(result.doc_type, "Steuerreport");
         assert_eq!(result.asset, "2024");
     }
@@ -602,10 +596,7 @@ mod tests {
         assert_eq!(result.doc_type, "Kontoauszug");
         assert_eq!(result.asset, "Konto");
         assert!(result.isin.is_none());
-        assert_eq!(
-            result.date,
-            chrono::NaiveDate::from_ymd_opt(2024, 1, 1).unwrap()
-        );
+        assert_eq!(result.date, Date::new(2024, 1, 1).unwrap());
     }
 
     #[test]
@@ -615,10 +606,7 @@ mod tests {
         assert_eq!(result.doc_type, "Kontoauszug");
         assert_eq!(result.asset, "DE12100123450726759301");
         assert!(result.isin.is_none());
-        assert_eq!(
-            result.date,
-            chrono::NaiveDate::from_ymd_opt(2025, 10, 31).unwrap()
-        );
+        assert_eq!(result.date, Date::new(2025, 10, 31).unwrap());
     }
 
     #[test]
@@ -637,9 +625,6 @@ mod tests {
     fn test_numeric_date_range_uses_end_date() {
         let input = "DATUM 01.01.2024 - 31.03.2024\nSteuerreport\nSteuerjahr 2023\n";
         let result = parse_pdf_data(input).unwrap();
-        assert_eq!(
-            result.date,
-            chrono::NaiveDate::from_ymd_opt(2024, 3, 31).unwrap()
-        );
+        assert_eq!(result.date, Date::new(2024, 3, 31).unwrap());
     }
 }

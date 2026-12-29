@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
-use chrono::{Datelike, NaiveDate};
 use isin::ISIN;
+use jiff::{ZonedDateTime, civil::Date};
 use regex::Regex;
 use std::str::FromStr;
 use std::sync::LazyLock;
@@ -80,7 +80,7 @@ static SELL_RE: LazyLock<Regex> = LazyLock::new(|| {
 #[derive(Debug, PartialEq)]
 pub struct PdfData {
     /// Date of the document (validated to be reasonable)
-    pub date: NaiveDate,
+    pub date: Date,
     /// Type of document (e.g., "Kauf", "Dividende", "Zinsen")
     pub doc_type: String,
     /// ISIN code if present (validated for correctness)
@@ -132,7 +132,7 @@ pub fn parse_pdf_data(text: &str) -> Option<PdfData> {
     let date = extract_date(text)?;
 
     // Validate parsed date is reasonable (not too far in past/future)
-    let current_year = chrono::Local::now().year();
+    let current_year = ZonedDateTime::now().year();
     if date.year() < 2000 || date.year() > current_year + 5 {
         return None;
     }
@@ -329,13 +329,14 @@ pub fn parse_pdf_data(text: &str) -> Option<PdfData> {
         || doc_type == "Jahressteuerbescheinigung"
         || doc_type == "Steuerreport"
     {
+        let document_year = i32::from(date.year());
         let referenced_year = YEAR_RE
             .captures_iter(text)
             .filter_map(|caps| caps.get(1))
             .filter_map(|m| m.as_str().parse::<i32>().ok())
-            .filter(|year| *year >= 2000 && *year <= date.year())
+            .filter(|year| *year >= 2000 && *year <= document_year)
             .fold(None, |acc, year| {
-                if year == date.year() - 1 {
+                if year == document_year - 1 {
                     Some(year)
                 } else {
                     match acc {
@@ -345,10 +346,10 @@ pub fn parse_pdf_data(text: &str) -> Option<PdfData> {
                 }
             })
             .or_else(|| {
-                let prev = date.year() - 1;
+                let prev = document_year - 1;
                 if prev >= 2000 { Some(prev) } else { None }
             })
-            .unwrap_or_else(|| date.year());
+            .unwrap_or(document_year);
         asset = Some(referenced_year.to_string());
     }
 
@@ -373,7 +374,7 @@ pub fn parse_pdf_data(text: &str) -> Option<PdfData> {
 /// Builds the filename: date, type, ISIN (if present), asset name (cleaned)
 /// Validates all components to ensure safe filesystem operations
 pub fn build_filename(pdf_data: &PdfData, orig_name: &str) -> String {
-    let date = pdf_data.date.format("%Y_%m_%d").to_string();
+    let date = pdf_data.date.strftime("%Y_%m_%d").to_string();
 
     // Clean and validate document type
     let doc_type = clean_name(&pdf_data.doc_type.replace(' ', "_"));
@@ -409,7 +410,7 @@ pub fn build_filename(pdf_data: &PdfData, orig_name: &str) -> String {
     }
 }
 
-fn extract_date(text: &str) -> Option<NaiveDate> {
+fn extract_date(text: &str) -> Option<Date> {
     if let Some(caps) = TEXTUAL_RANGE_RE.captures(text) {
         return parse_textual_date_components(
             caps.get(4)?.as_str(),
@@ -471,7 +472,7 @@ fn extract_date(text: &str) -> Option<NaiveDate> {
     None
 }
 
-fn parse_numeric_date(date_str: &str) -> Option<NaiveDate> {
+fn parse_numeric_date(date_str: &str) -> Option<Date> {
     if let Some(date) = parse_numeric_date_component(date_str) {
         return Some(date);
     }
@@ -488,26 +489,31 @@ fn parse_numeric_date(date_str: &str) -> Option<NaiveDate> {
     None
 }
 
-fn parse_numeric_date_component(date_str: &str) -> Option<NaiveDate> {
+fn parse_numeric_date_component(date_str: &str) -> Option<Date> {
     let trimmed = date_str.trim();
 
     if trimmed.contains('.') {
-        NaiveDate::parse_from_str(trimmed, "%d.%m.%Y").ok()
+        Date::strptime("%d.%m.%Y", trimmed).ok()
     } else if trimmed.len() == 10
         && trimmed.as_bytes().get(4) == Some(&b'-')
         && trimmed.as_bytes().get(7) == Some(&b'-')
     {
-        NaiveDate::parse_from_str(trimmed, "%Y-%m-%d").ok()
+        Date::strptime("%Y-%m-%d", trimmed).ok()
     } else {
         None
     }
 }
 
-fn parse_textual_date_components(day: &str, month: &str, year: &str) -> Option<NaiveDate> {
+fn parse_textual_date_components(day: &str, month: &str, year: &str) -> Option<Date> {
     let day: u32 = day.trim().parse().ok()?;
     let year: i32 = year.trim().parse().ok()?;
     let month = month_name_to_number(month)?;
-    NaiveDate::from_ymd_opt(year, month, day)
+    Date::new(
+        i16::try_from(year).ok()?,
+        i8::try_from(month).ok()?,
+        i8::try_from(day).ok()?,
+    )
+    .ok()
 }
 
 fn month_name_to_number(month_raw: &str) -> Option<u32> {
@@ -604,14 +610,23 @@ fn is_valid_iban(iban: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::NaiveDate;
+    use jiff::civil::Date;
+
+    #[test]
+    fn test_numeric_date_validates_leap_days() {
+        let valid = parse_pdf_data("Securities Settlement\nDATE 2024-02-29\nBUY");
+        assert_eq!(valid.unwrap().date, Date::new(2024, 2, 29).unwrap());
+
+        let invalid = parse_pdf_data("Securities Settlement\nDATE 2025-02-29\nBUY");
+        assert!(invalid.is_none());
+    }
 
     #[test]
     fn test_sell_correction() {
         let text = "Securities Settlement\nDATE 2026-01-06\nSELL\nISIN IE00BZ163G84";
         let data = parse_pdf_data(text).unwrap();
         assert_eq!(data.doc_type, "Verkauf");
-        assert_eq!(data.date, NaiveDate::from_ymd_opt(2026, 1, 6).unwrap());
+        assert_eq!(data.date, Date::new(2026, 1, 6).unwrap());
     }
 
     #[test]
@@ -624,7 +639,7 @@ mod tests {
     #[test]
     fn test_double_isin_filename() {
         let data = PdfData {
-            date: NaiveDate::from_ymd_opt(2026, 1, 6).unwrap(),
+            date: Date::new(2026, 1, 6).unwrap(),
             doc_type: "Kauf".to_string(),
             isin: Some("IE00BZ163G84".to_string()),
             asset: "IE00BZ163G84".to_string(), // Asset fallback to ISIN
@@ -636,7 +651,7 @@ mod tests {
     #[test]
     fn test_normal_filename() {
         let data = PdfData {
-            date: NaiveDate::from_ymd_opt(2026, 1, 6).unwrap(),
+            date: Date::new(2026, 1, 6).unwrap(),
             doc_type: "Kauf".to_string(),
             isin: Some("IE00BZ163G84".to_string()),
             asset: "Nvidia".to_string(), 

@@ -12,9 +12,9 @@ repository = "https://github.com/ArdentEmpiricist/TR_PDF_Rename"
 license = "MIT"
 
 [dependencies]
-walkdir = "2"
+walkdir = "3.1.1"
 pdf-extract = "0.12"
 regex = "1.12.3"
 anyhow = "1"
-chrono = "0.4"
+jiff = "1.1.1"
 isin = "0.1.19"
